@@ -3,8 +3,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional
 from pydantic import BaseModel
 from mock_data import inventory_items, orders, demand_forecasts, backlog_items, spending_summary, monthly_spending, category_spending, recent_transactions, purchase_orders
+import uuid
+from datetime import date, timedelta
 
 app = FastAPI(title="Factory Inventory Management System")
+
+# In-memory store for submitted restocking orders (cleared on restart)
+submitted_restocking_orders = []
+
+# Unit costs for demand forecast SKUs that don't exist in inventory
+DEFAULT_UNIT_COSTS = {
+    'WDG-001': 45.00,
+    'BRG-102': 28.50,
+    'GSK-203': 12.75,
+    'MTR-304': 320.00,
+    'FLT-405': 8.99,
+    'VLV-506': 65.00,
+    'SNR-420': 89.50,
+    'CTL-330': 125.00,
+}
 
 # Quarter mapping for date filtering
 QUARTER_MAP = {
@@ -119,6 +136,28 @@ class CreatePurchaseOrderRequest(BaseModel):
     unit_cost: float
     expected_delivery_date: str
     notes: Optional[str] = None
+
+class RestockingRecommendation(BaseModel):
+    id: str
+    item_sku: str
+    item_name: str
+    current_demand: int
+    forecasted_demand: int
+    trend: str
+    period: str
+    unit_cost: float
+    recommended_quantity: int
+    estimated_cost: float
+
+class RestockingItem(BaseModel):
+    sku: str
+    name: str
+    quantity: int
+    unit_price: float
+
+class SubmitRestockingRequest(BaseModel):
+    items: List[RestockingItem]
+    total_value: float
 
 # API endpoints
 @app.get("/")
@@ -303,6 +342,55 @@ def get_monthly_trends():
     result = list(months.values())
     result.sort(key=lambda x: x['month'])
     return result
+
+@app.get("/api/restocking/recommendations", response_model=List[RestockingRecommendation])
+def get_restocking_recommendations():
+    """Return demand forecasts enriched with unit cost and recommended order quantity."""
+    inventory_costs = {item['sku']: item['unit_cost'] for item in inventory_items}
+    result = []
+    for forecast in demand_forecasts:
+        sku = forecast['item_sku']
+        unit_cost = inventory_costs.get(sku, DEFAULT_UNIT_COSTS.get(sku, 50.00))
+        qty = forecast['forecasted_demand']
+        result.append({
+            'id': forecast['id'],
+            'item_sku': sku,
+            'item_name': forecast['item_name'],
+            'current_demand': forecast['current_demand'],
+            'forecasted_demand': forecast['forecasted_demand'],
+            'trend': forecast['trend'],
+            'period': forecast['period'],
+            'unit_cost': unit_cost,
+            'recommended_quantity': qty,
+            'estimated_cost': round(qty * unit_cost, 2),
+        })
+    return result
+
+@app.post("/api/restocking/submit")
+def submit_restocking_order(request: SubmitRestockingRequest):
+    """Submit a restocking order; it persists in memory until server restart."""
+    order_id = str(uuid.uuid4())[:8].upper()
+    today = date.today().isoformat()
+    delivery = (date.today() + timedelta(days=7)).isoformat()
+    order = {
+        'id': order_id,
+        'order_number': f'RST-{order_id}',
+        'customer': 'Internal Restocking',
+        'items': [{'sku': i.sku, 'name': i.name, 'quantity': i.quantity, 'unit_price': i.unit_price} for i in request.items],
+        'status': 'Submitted',
+        'order_date': today,
+        'expected_delivery': delivery,
+        'total_value': round(request.total_value, 2),
+        'warehouse': 'San Francisco',
+        'category': 'Mixed',
+    }
+    submitted_restocking_orders.append(order)
+    return order
+
+@app.get("/api/restocking/submitted")
+def get_submitted_restocking_orders():
+    """Return all submitted restocking orders for the current server session."""
+    return submitted_restocking_orders
 
 if __name__ == "__main__":
     import uvicorn

@@ -319,6 +319,7 @@ export default {
 <style scoped>
 .reports {
   padding: 0;
+  overflow-x: hidden;
 }
 
 .card {
@@ -338,6 +339,10 @@ export default {
   font-weight: 600;
   color: #0f172a;
   margin: 0;
+}
+
+.table-container {
+  overflow-x: auto;
 }
 
 .reports-table {
@@ -366,6 +371,7 @@ export default {
 .chart-container {
   padding: 2rem 1rem;
   min-height: 300px;
+  overflow: hidden;
 }
 
 .bar-chart {
